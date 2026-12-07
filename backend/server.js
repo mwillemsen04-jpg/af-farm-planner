@@ -13,6 +13,7 @@
 const express = require('express');
 const cors = require('cors');
 const crypto = require('crypto');
+const compression = require('compression');
 
 const PASSWORD = process.env.CLAN_PASSWORD || '';
 const ORIGINS = (process.env.ALLOWED_ORIGIN || '')
@@ -21,7 +22,9 @@ const ORIGINS = (process.env.ALLOWED_ORIGIN || '')
 // Pick the store: Firestore if a service account is configured, else in-memory.
 let store;
 if (process.env.FIREBASE_SERVICE_ACCOUNT) {
-  store = require('./store-firebase');
+  // Firestore behind a memory cache, so polling planners don't use up the
+  // free daily read quota (see store-cache.js).
+  store = require('./store-cache')(require('./store-firebase'));
 } else {
   store = require('./store-memory');
   console.warn('[store] No FIREBASE_SERVICE_ACCOUNT — using in-memory store (data is lost on restart).');
@@ -29,6 +32,7 @@ if (process.env.FIREBASE_SERVICE_ACCOUNT) {
 
 const app = express();
 app.disable('x-powered-by');
+app.use(compression());
 app.use(express.json({ limit: '3mb' }));
 
 // CORS: the clan password (Bearer token) is the real gate, and we use no
@@ -74,14 +78,14 @@ function auth(req, res, next) {
 
 function wrap(fn) {
   return (req, res) => fn(req, res).catch(err => {
-    console.error(err && err.message);
+    console.error((err && err.code ? '[' + err.code + '] ' : '') + (err && err.message));
     res.status(500).json({ error: 'server error' });
   });
 }
 
 // --- routes ----------------------------------------------------------------
 
-app.get('/healthz', (req, res) => res.json({ ok: true, store: store.kind, build: 'ava-1' }));
+app.get('/healthz', (req, res) => res.json({ ok: true, store: store.kind, build: 'cache-1' }));
 
 // Is the typed password correct? (used by the login box in the browser)
 app.get('/api/check', auth, (req, res) => res.json({ ok: true }));
